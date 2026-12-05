@@ -2,6 +2,9 @@
 
 #include "models/caesar_compress.h"
 
+#include <cmath>
+#include <optional>
+
 // Header for the CLI and file-based test metadata. This is not the ADIOS
 // format.
 namespace caesar::cli {
@@ -34,9 +37,12 @@ inline std::vector<int64_t> read_shape(std::istream &in) {
   }
   return shape;
 }
-inline void write_result_header(std::ostream &out,
-                                const CompressionResult &result) {
-  out.write("CAESAPI1", 8);
+inline void
+write_result_header(std::ostream &out, const CompressionResult &result,
+                    std::optional<float> error_bound = std::nullopt) {
+  out.write(error_bound ? "CAESAPI2" : "CAESAPI1", 8);
+  if (error_bound)
+    write_value(out, *error_bound);
   write_value(out, static_cast<int32_t>(result.n_frame));
   write_value(out, static_cast<uint32_t>(result.model_id.size()));
   out.write(result.model_id.data(), result.model_id.size());
@@ -45,12 +51,20 @@ inline void write_result_header(std::ostream &out,
   write_shape(out, result.shape_info.padded_shape);
   write_value(out, result.shape_info.original_length);
 }
-inline void read_result_header(std::istream &in, CompressionResult &result) {
+inline std::optional<float> read_result_header(std::istream &in,
+                                               CompressionResult &result) {
   char magic[8]{};
   in.read(magic, 8);
-  if (!in || std::string(magic, 8) != "CAESAPI1")
+  const std::string version(magic, 8);
+  if (!in || (version != "CAESAPI1" && version != "CAESAPI2"))
     throw std::runtime_error(
         "Unsupported CLI metadata format; recompress with the current CLI");
+  std::optional<float> error_bound;
+  if (version == "CAESAPI2") {
+    error_bound = read_value<float>(in);
+    if (!std::isfinite(*error_bound) || *error_bound <= 0)
+      throw std::runtime_error("Invalid error bound in CLI metadata");
+  }
   result.n_frame = read_value<int32_t>(in);
   auto length = read_value<uint32_t>(in);
   if (length == 0 || length > 4096)
@@ -64,5 +78,6 @@ inline void read_result_header(std::istream &in, CompressionResult &result) {
   result.shape_info.original_shape = read_shape(in);
   result.shape_info.padded_shape = read_shape(in);
   result.shape_info.original_length = read_value<int64_t>(in);
+  return error_bound;
 }
 } // namespace caesar::cli
