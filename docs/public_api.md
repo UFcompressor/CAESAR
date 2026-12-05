@@ -255,10 +255,16 @@ The raw CLI input/output format is float32. Compression requires shape and
 removed. Unknown options fail explicitly. Constant data may produce valid empty
 `.latents` and `.hyper` files.
 
-The CLI still writes three files: `.latents`, `.hyper`, and `.meta`. Metadata now
-starts with the `CAESAPI1` header carrying model identity, frame count, and shape
-information. Older metadata is rejected with a recompression message; this is a
-format break. These files retain the existing native binary payload encoding and
-are not a new portable serialization API. The C/D file-based tests also use the
-new header. ADIOS migration to the buffer API above remains a separate integration task.
+The CLI writes three files, `.latents`, `.hyper`, and `.meta`. The `CAESAPI2`
+metadata header records the compression target, model identity, frame count,
+and shape. Reading a new file requires a CLI that supports `CAESAPI2`.
+The current CLI also reads `CAESAPI1` metadata. To verify these
+older files, pass the original target with `--error-bound`.
 
+With `--verify --original`, the CLI computes RMSE and PSNR in float64. It
+divides RMSE by the original field's range, using absolute RMSE for a
+constant field. If this error exceeds the target or is nonfinite, the CLI
+exits with a failure before writing the reconstructed file.
+
+These files retain the native binary payload encoding. The versioned buffer API
+used for ADIOS integration is documented above.

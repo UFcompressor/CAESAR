@@ -5,14 +5,14 @@
 #include "models/caesar_decompress.h"
 
 void save_complete_metadata(const std::string &filename,
-                            const CompressionResult &comp) {
+                            const CompressionResult &comp, float error_bound) {
   std::ofstream file(filename, std::ios::binary);
   if (!file.is_open()) {
     throw std::runtime_error("Cannot open metadata file for writing: " +
                              filename);
   }
 
-  caesar::cli::write_result_header(file, comp);
+  caesar::cli::write_result_header(file, comp, error_bound);
 
   size_t size;
 
@@ -185,7 +185,8 @@ void save_complete_metadata(const std::string &filename,
   file.close();
 }
 
-CompressionResult load_complete_metadata(const std::string &filename) {
+CompressionResult load_complete_metadata(const std::string &filename,
+                                         std::optional<float> &error_bound) {
   std::ifstream file(filename, std::ios::binary);
   if (!file.is_open()) {
     throw std::runtime_error("Cannot open metadata file for reading: " +
@@ -193,7 +194,7 @@ CompressionResult load_complete_metadata(const std::string &filename) {
   }
 
   CompressionResult comp;
-  caesar::cli::read_result_header(file, comp);
+  error_bound = caesar::cli::read_result_header(file, comp);
 
   size_t size;
 
@@ -490,9 +491,11 @@ void print_usage(const char *program_name) {
   std::cout << "  -e, --error-bound <val>  Error bound (default: 0.001)\n";
   std::cout << "  --correction <method>    gae (default), lbrc, or nglr\n";
   std::cout << "  --metadata               Show detailed metadata\n";
-  std::cout << "  --metrics-csv <file>     Save metrics to CSV\n\n";
   std::cout << "Decompression Options:\n";
-  std::cout << "  --verify                  Verify reconstruction\n";
+  std::cout << "  --verify                  Check NRMSE against the stored "
+               "compression target\n";
+  std::cout << "  --error-bound <val>       Target for verifying older files "
+               "without a stored bound\n";
   std::cout << "  --original <file>         Original file for verification\n";
 }
 
@@ -506,81 +509,10 @@ std::vector<int64_t> parse_shape(const std::string &shape_str) {
   return shape;
 }
 
-double calculate_psnr(const torch::Tensor &original,
-                      const torch::Tensor &reconstructed) {
-  torch::Tensor orig_cpu = original.to(torch::kCPU);
-  torch::Tensor recon_cpu = reconstructed.to(torch::kCPU);
-
-  double max_val = orig_cpu.max().item<double>();
-  double min_val = orig_cpu.min().item<double>();
-  double range = max_val - min_val;
-
-  torch::Tensor diff = recon_cpu - orig_cpu;
-  double mse = diff.pow(2).mean().item<double>();
-
-  if (mse == 0.0)
-    return std::numeric_limits<double>::infinity();
-
-  double psnr = 20.0 * std::log10(range) - 10.0 * std::log10(mse);
-  return psnr;
-}
-
-void save_metrics_to_csv(
-    const std::string &filename, const std::string &input_file,
-    const std::vector<int64_t> &shape, double compression_time,
-    double decompression_time, uint64_t uncompressed_bytes,
-    uint64_t compressed_bytes, size_t metadata_bytes, double cr_with_meta,
-    double cr_without_meta, double nrmse, double psnr, float error_bound,
-    int batch_size, int n_frame, const std::string &model_type,
-    const std::string &compress_device, const std::string &decompress_device) {
-  bool file_exists = std::filesystem::exists(filename);
-  std::ofstream file(filename, std::ios::app);
-  if (!file.is_open()) {
-    std::cerr << "Error: Cannot open CSV file: " << filename << std::endl;
-    return;
-  }
-
-  if (!file_exists) {
-    file << "timestamp,input_file,shape,error_bound,batch_size,n_frame,model,"
-         << "compress_device,decompress_device,"
-         << "uncompressed_bytes,compressed_bytes,metadata_bytes,"
-         << "cr_with_meta,cr_without_meta,"
-         << "compression_time_s,decompression_time_s,total_time_s,"
-         << "nrmse,psnr\n";
-  }
-
-  auto now = std::chrono::system_clock::now();
-  auto time_t_now = std::chrono::system_clock::to_time_t(now);
-  std::stringstream timestamp;
-  timestamp << std::put_time(std::localtime(&time_t_now), "%Y-%m-%d %H:%M:%S");
-
-  std::stringstream shape_str;
-  shape_str << "[";
-  for (size_t i = 0; i < shape.size(); ++i) {
-    shape_str << shape[i];
-    if (i < shape.size() - 1)
-      shape_str << "x";
-  }
-  shape_str << "]";
-
-  file << timestamp.str() << "," << input_file << "," << shape_str.str() << ","
-       << error_bound << "," << batch_size << "," << n_frame << ","
-       << model_type << "," << compress_device << "," << decompress_device
-       << "," << uncompressed_bytes << "," << compressed_bytes << ","
-       << metadata_bytes << "," << std::fixed << std::setprecision(4)
-       << cr_with_meta << "," << cr_without_meta << "," << std::setprecision(6)
-       << compression_time << "," << decompression_time << ","
-       << (compression_time + decompression_time) << "," << std::setprecision(8)
-       << nrmse << "," << std::setprecision(4) << psnr << "\n";
-
-  file.close();
-}
-
 int compress_file(const std::string &input_file, const std::string &output_file,
                   const std::vector<int64_t> &shape, float error_bound,
                   int n_frame, const std::string &model_type, bool show_timing,
                   bool show_metadata, bool verbose, bool quiet,
-                  const std::string &metrics_csv,
                   caesar::CorrectionMethod correction_method) {
   const auto compress_device = select_model_device();
   if (!quiet) {
@@ -633,7 +565,7 @@ int compress_file(const std::string &input_file, const std::string &output_file,
   }
 
   try {
-    save_complete_metadata(metadata_file, comp);
+    save_complete_metadata(metadata_file, comp, error_bound);
   } catch (const std::exception &e) {
     std::cerr << "Failed to save metadata: " << e.what() << "\n";
     return 1;
@@ -654,7 +586,7 @@ int decompress_file(const std::string &input_base,
                     const std::string &output_file, bool show_timing,
                     bool verbose, bool quiet, bool verify,
                     const std::string &original_file,
-                    const std::string &metrics_csv) {
+                    std::optional<float> requested_bound) {
   const auto decompress_device = select_model_device();
   if (!quiet) {
     std::cout << "=== CAESAR DECOMPRESSION ===\n";
@@ -676,12 +608,24 @@ int decompress_file(const std::string &input_base,
   }
 
   CompressionResult comp;
+  std::optional<float> stored_bound;
 
   try {
-    comp = load_complete_metadata(metadata_file);
+    comp = load_complete_metadata(metadata_file, stored_bound);
   } catch (const std::exception &e) {
     std::cerr << "Failed to load metadata: " << e.what() << "\n";
     return 1;
+  }
+
+  if (verify) {
+    if (stored_bound && requested_bound && *stored_bound != *requested_bound)
+      throw std::invalid_argument(
+          "--error-bound differs from the stored compression target");
+    if (!stored_bound)
+      stored_bound = requested_bound;
+    if (!stored_bound || !std::isfinite(*stored_bound) || *stored_bound <= 0)
+      throw std::invalid_argument("Legacy metadata requires a positive finite "
+                                  "--error-bound for verification");
   }
 
   comp.encoded_latents = loaded_latents;
@@ -716,9 +660,7 @@ int decompress_file(const std::string &input_base,
     std::cout << "Restored tensor shape: " << restored.sizes() << "\n";
   }
 
-  save_tensor_to_bin(restored, output_file, verbose);
-
-  if (verify && !original_file.empty()) {
+  if (verify) {
     if (!quiet)
       std::cout << "\n Verifying reconstruction...\n";
 
@@ -727,8 +669,8 @@ int decompress_file(const std::string &input_base,
     if (original.dim() == 5)
       original = original.narrow(0, 0, 1);
 
-    torch::Tensor orig_cpu = original.to(torch::kCPU);
-    torch::Tensor recon_cpu = restored.to(torch::kCPU);
+    torch::Tensor orig_cpu = original.to(torch::kCPU, torch::kFloat64);
+    torch::Tensor recon_cpu = restored.to(torch::kCPU, torch::kFloat64);
 
     torch::Tensor diff = recon_cpu - orig_cpu;
     double mse = diff.pow(2).mean().item<double>();
@@ -736,7 +678,8 @@ int decompress_file(const std::string &input_base,
     double range =
         orig_cpu.max().item<double>() - orig_cpu.min().item<double>();
     double nrmse = range == 0.0 ? rmse : rmse / range;
-    double psnr = calculate_psnr(original, restored);
+    double psnr = rmse == 0.0 ? std::numeric_limits<double>::infinity()
+                              : 20.0 * std::log10(range / rmse);
 
     if (!quiet) {
       std::cout << "\n Quality Metrics:\n";
@@ -746,19 +689,15 @@ int decompress_file(const std::string &input_base,
                 << " dB\n";
     }
 
-    if (!metrics_csv.empty()) {
-      uint64_t num_elements = 1;
-      for (auto d : comp.shape_info.original_shape)
-        num_elements *= static_cast<uint64_t>(d);
-      uint64_t uncompressed_bytes = num_elements * sizeof(float);
-
-      save_metrics_to_csv(metrics_csv, original_file,
-                          comp.shape_info.original_shape, 0.0,
-                          decompression_time.count(), uncompressed_bytes, 0, 0,
-                          0.0, 0.0, nrmse, psnr, 0.0, 128, comp.n_frame, "V",
-                          "N/A", decompress_device.is_cuda() ? "cuda" : "cpu");
+    if (!std::isfinite(nrmse) || nrmse > *stored_bound) {
+      std::cerr << "Verification failed: measured NRMSE "
+                << std::setprecision(17) << nrmse << ", target "
+                << *stored_bound << "\n";
+      return 1;
     }
   }
+
+  save_tensor_to_bin(restored, output_file, verbose);
 
   if (!quiet) {
     std::cout << "\n Decompression complete!\n";
@@ -820,7 +759,7 @@ int main(int argc, char *argv[]) {
     std::string input_file = argv[2];
     std::string output_file;
     std::vector<int64_t> shape;
-    float error_bound = 0.001f;
+    std::optional<float> error_bound;
     auto correction_method = caesar::CorrectionMethod::GAE;
     int n_frame = 0;
     std::string model_type = get_model_name();
@@ -829,7 +768,6 @@ int main(int argc, char *argv[]) {
     bool verbose = false;
     bool quiet = false;
     bool verify = false;
-    std::string metrics_csv;
     std::string original_file;
 
     for (int i = 3; i < argc; ++i) {
@@ -855,8 +793,6 @@ int main(int argc, char *argv[]) {
         quiet = true;
       } else if (arg == "--verify") {
         verify = true;
-      } else if (arg == "--metrics-csv" && i + 1 < argc) {
-        metrics_csv = argv[++i];
       } else if (arg == "--original" && i + 1 < argc) {
         original_file = argv[++i];
       } else {
@@ -878,9 +814,10 @@ int main(int argc, char *argv[]) {
         output_file = input_file + ".cae";
       }
 
-      return compress_file(input_file, output_file, shape, error_bound, n_frame,
-                           model_type, show_timing, show_metadata, verbose,
-                           quiet, metrics_csv, correction_method);
+      return compress_file(input_file, output_file, shape,
+                           error_bound.value_or(0.001f), n_frame, model_type,
+                           show_timing, show_metadata, verbose, quiet,
+                           correction_method);
 
     } else if (command == "decompress") {
       if (n_frame != 0 || !shape.empty())
@@ -895,13 +832,11 @@ int main(int argc, char *argv[]) {
         output_file = base + ".decompressed.bin";
       }
 
-      if (verify && original_file.empty()) {
-        std::cerr << "Warning: --verify requires --original <file>\n";
-        verify = false;
-      }
+      if (verify && original_file.empty())
+        throw std::invalid_argument("--verify requires --original <file>");
 
       return decompress_file(input_file, output_file, show_timing, verbose,
-                             quiet, verify, original_file, metrics_csv);
+                             quiet, verify, original_file, error_bound);
     }
 
     return 0;

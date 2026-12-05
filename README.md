@@ -264,7 +264,10 @@ build/CAESAR/caesar decompress sample.cae --output restored.bin \
 ```
 
 The CLI writes `sample.cae.latents`, `sample.cae.hyper`, and `sample.cae.meta`;
-keep all three. `restored.bin` contains raw float32 values. The C++ `caesar::save`
+keep all three. With `--verify --original`, the CLI computes range-normalized RMSE
+in float64 and exits with an error before writing the output if the target is
+missed. For older `CAESAPI1` files, also pass the original `--error-bound`
+when verifying. `restored.bin` contains raw float32 values. The C++ `caesar::save`
 API instead writes one complete versioned file; these formats are different.
 
 For in-memory use, no intermediate files are required:

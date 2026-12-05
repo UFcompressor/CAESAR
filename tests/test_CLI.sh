@@ -63,21 +63,11 @@ run_round_trip() {
     echo ""
     echo "Decompressing $METHOD result..."
     echo "---"
-    DECOMP_LOG=$("$CAESAR_EXE" decompress "$OUTPUT_BASE" \
+    "$CAESAR_EXE" decompress "$OUTPUT_BASE" \
         -o "$OUTPUT_DATA" \
         -t \
         --verify \
-        --original "$DATA")
-    printf '%s\n' "$DECOMP_LOG"
-    NRMSE=$(printf '%s\n' "$DECOMP_LOG" | awk '/NRMSE:/ {print $2}')
-    if ! awk -v value="$NRMSE" -v target="$ERROR_BOUND" 'BEGIN {
-        if (value !~ /^[0-9]+([.][0-9]*)?([eE][-+]?[0-9]+)?$/ || value + 0 > target + 0)
-            exit 1
-    }'; then
-        echo "ERROR: $METHOD NRMSE $NRMSE exceeds target $ERROR_BOUND or is invalid"
-        exit 1
-    fi
-    echo "✓ $METHOD NRMSE $NRMSE meets target $ERROR_BOUND"
+        --original "$DATA"
 
     if [ ! -f "$OUTPUT_DATA" ]; then
         echo "ERROR: $OUTPUT_DATA not created!"
@@ -97,6 +87,12 @@ run_round_trip() {
 
 run_round_trip gae
 run_round_trip lbrc
+
+python_cmd=python3
+if ! command -v "$python_cmd" >/dev/null; then
+    python_cmd=python
+fi
+"$python_cmd" "$(dirname "$0")/check_cli_verification.py" "$CAESAR_EXE"
 
 echo ""
 echo "========================================"
