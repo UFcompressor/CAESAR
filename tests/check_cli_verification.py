@@ -24,6 +24,7 @@ def main(executable):
 
         count = 8 * 16 * 16
         (work / "zeros").write_bytes(bytes(4 * count))
+        (work / "zeros64").write_bytes(bytes(8 * count))
         # These nonzero differences disappear when squared in float32.
         (work / "tiny").write_bytes(struct.pack("=ff", 0, 1e-25) * (count // 2))
         run(
@@ -40,6 +41,15 @@ def main(executable):
         )
         verify = ("decompress", "sample", "--verify", "-o", "restored")
         run(*verify, "--original", "zeros")
+        run(*verify, "--original", "zeros64", "--dtype", "fp64")
+        run(*verify, "--original", "zeros64", success=False)
+        run(*verify, "--original", "zeros", "--dtype", "fp64", success=False)
+        run("compress", "zeros64", "-s", "8,16,16", "-f", "8",
+            "--dtype", "fp64", "-o", "sample64")
+        run("decompress", "sample64", "--verify", "--original", "zeros64",
+            "--dtype", "fp64", "-o", "restored64")
+        run("compress", "zeros64", "-s", "8,16,16", "-f", "8",
+            "--dtype", "invalid", success=False)
         log = run(*verify, "--original", "tiny", success=False)
         for label, expected, tolerance in [
             ("NRMSE", math.sqrt(0.5), 1e-6),
