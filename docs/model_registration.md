@@ -235,3 +235,20 @@ at `../UFL_MODELS` or `$UFL_MODELS_DIR`; they fake GitHub and run git for real.
 UFL_MODELS's tests build registration and retirement pull requests in throwaway
 repositories, including forged owners, wrong numbers, invalid checkpoints, extra
 changed files, conflicts and default changes.
+
+## Preserving models for published datasets
+
+UFL_MODELS is the central GitHub catalog. Retirement removes the checkpoint
+from the current branch while preserving its catalog history. Decoding still
+requires the matching model installation.
+
+For long-term reproducibility, archive the checkpoint on Zenodo together with
+its SHA-256, model identity, catalog snapshot, source revision, export commands,
+dependency versions, and checkpoint license. Preserve the three compiled
+`.pt2` packages and six probability tables used to encode the data, together
+with their backend and runtime versions. A checkpoint alone may require
+re-exporting and validating the resulting installation.
+
+Include the archive DOI in the dataset and paper after the deposit is published.
+The catalog currently supplies GitHub checkpoint URLs. A Zenodo deposit and
+DOI must be recorded separately for each archived model.

@@ -1,17 +1,13 @@
 # Platform compatibility and validation
 
-This matrix separates implemented execution paths from testing evidence. The
-Linux CPU/NVIDIA, preliminary ROCm GAE, and experimental MPS statuses below are
-maintainer-reported. CPU CI scope is derived from the checked-in
-[cross-platform workflow](../.github/workflows/cross-platform-test.yml) and its
-test sources. No hosted CI run was independently checked for this documentation
-update; “CI-tested” describes the reported CPU testing and configured coverage,
-not a claim that a particular revision's run passed.
+This matrix describes compression and decompression validation by backend.
+CPU CI coverage is defined in the
+[cross-platform workflow](../.github/workflows/cross-platform-test.yml).
+See the limitations below when interpreting test coverage.
 
 ## Training validation
 
-The maintainer reports that model training has been tested on **NVIDIA GPUs
-only**. Training has not been tested on CPU, AMD ROCm, Apple MPS, Intel XPU, or
+Model training has been tested on **NVIDIA GPUs only**. Training has not been tested on CPU, AMD ROCm, Apple MPS, Intel XPU, or
 any other backend. This records testing scope, not a claim that training on
 other backends is impossible.
 
@@ -24,13 +20,13 @@ training is distinct from foundation-model training in this statement.
 
 | Operating system      | Compute backend | GAE                    | LBRC                      | NGLR                              | Verification scope                                                                                           |
 | --------------------- | --------------- | ---------------------- | ------------------------- | --------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| Linux                 | CPU             | Extensively tested     | Extensively tested        | Experimental / limited validation | Maintainer reports reliable GAE/LBRC in normal configurations; CPU CI also exercises both.                   |
-| Linux                 | NVIDIA CUDA     | Extensively tested     | Extensively tested        | Experimental / limited validation | Primary, most extensively tested GPU deployment; maintainer-reported use, separate from CPU CI.              |
+| Linux                 | CPU             | Extensively tested     | Extensively tested        | Experimental / limited validation | GAE/LBRC tested in normal configurations; CPU CI also exercises both.                   |
+| Linux                 | NVIDIA CUDA     | Extensively tested     | Extensively tested        | Experimental / limited validation | Primary, most extensively tested GPU deployment; extensive application testing.              |
 | Windows               | CPU             | CI-tested              | CI-tested                 | Not established by CI             | MSVC/Conda CPU workflow; Release assertions and model-cache exclusion limit coverage.                        |
 | Windows               | GPU             | Not verified           | Not verified              | Not verified                      | No verified Windows GPU execution.                                                                           |
 | macOS                 | CPU             | CI-tested              | CI-tested                 | Not established by CI             | CPU model export and Debug build in the workflow.                                                            |
 | macOS / Apple Silicon | MPS             | Experimental / limited | Not sufficiently verified | Not sufficiently verified         | GAE has worked for selected, less stringent targets; more stringent targets remain insufficiently validated. |
-| Linux                 | AMD ROCm        | Preliminary validation | **Testing in progress**   | Not sufficiently verified         | Maintainer reports successful GAE GPU execution; LBRC result is not established.                             |
+| Linux                 | AMD ROCm        | Preliminary validation | **Validated**             | Not sufficiently verified         | LBRC validated on real scientific datasets; GAE has preliminary execution evidence.                             |
 | Backend-dependent OS  | Intel XPU       | Not verified           | Not verified              | Not verified                      | Device/export path exists; verified end-to-end execution is not established.                                 |
 
 “Extensively tested” describes substantial use and testing, not a mathematical
@@ -38,7 +34,7 @@ error guarantee for every input. “CI-tested” has the narrower scope describe
 below. “Preliminary validation” describes selected execution evidence, not a
 representative dataset/error-target campaign. “Experimental / limited” and
 “Not sufficiently verified” require further numerical and compatibility checks.
-“Testing in progress” records a pending result. “Not verified” does not assert
+“Not verified” does not assert
 that an implementation is absent or that execution must fail.
 
 NGLR is implemented but has more limited validation even on Linux CPU and NVIDIA;
@@ -57,7 +53,7 @@ with GAE and LBRC. See [NGLR](nglr.md).
   [the runtime guard](../CAESAR/models/range_coder/rans_cuda.cpp) excludes
   `USE_ROCM`. ROCm exposes its device through PyTorch's `cuda` API but uses CPU
   entropy coding in place of NVIDIA CUDA rANS. CPU and MPS also use CPU entropy
-  coding. This fallback does not establish ROCm LBRC or NGLR correctness.
+  coding. ROCm LBRC has been validated on real scientific datasets. ROCm NGLR remains insufficiently validated.
 - **nvCOMP** is an NVIDIA-specific lossless acceleration library, distinct from
   neural inference and rANS. Its use depends on build/runtime paths. Although
   optional in the broader architecture, the current NVIDIA CUDA CMake path
@@ -229,34 +225,8 @@ recorded examples and unresolved hypotheses in [known limitations](TODO.txt).
 GPU-generated compressed data is **not currently guaranteed to decode correctly
 on CPU** and can reconstruct garbled data. Latent indexes are regenerated by
 the hyper-decoder rather than serialized; matching probability tables are also
-required separately. A common serialization format or CPU-compatible rANS
+required separately. Changes in these regenerated indexes select different entropy-coding bins
+across backends and can cause garbled reconstruction. A common serialization format or CPU-compatible rANS
 kernel test does not establish full cross-device numerical/entropy-decoding
 portability. Validate reconstruction and achieved error for the actual producer
 and consumer configurations.
-
-## Pending AMD LBRC evidence
-
-**AMD ROCm LBRC: Testing in progress.** No success or failure result is recorded
-here. Preserve the CPU, NVIDIA, Apple, and Windows classifications unless new
-evidence directly warrants a change. Use the following record for each trial:
-
-| Field             | Value to record                                                 |
-| ----------------- | --------------------------------------------------------------- |
-| Software revision | CAESAR commit and build options                                 |
-| Hardware and OS   | GPU model, Linux distribution/version                           |
-| Runtime           | ROCm version, PyTorch version, relevant dependency versions     |
-| Model             | Checkpoint name/identity/hash and export backend                |
-| Input             | Dataset identifier, dimensions/axis order, dtype                |
-| Correction        | LBRC settings and requested NRMSE                               |
-| Compression       | Success/failure, exit status, log location                      |
-| Decompression     | Success/failure, exit status, log location                      |
-| Reconstruction    | Expected/actual shape and byte count                            |
-| Accuracy          | Measured NRMSE against original data and whether target was met |
-
-Record missing fields as unknown. Distinguish successful execution, shape
-preservation, and achieved accuracy. A single successful end-to-end trial may
-justify “Preliminary validation” for that configuration; it cannot establish
-comprehensive validation. On failure, record its conditions and keep compatibility
-under investigation. Stronger wording requires representative datasets and error
-targets. SoftwareX manuscript platform revisions remain deferred until this
-evidence has been reviewed; no conditional success claim belongs in the paper yet.

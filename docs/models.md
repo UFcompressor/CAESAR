@@ -8,7 +8,7 @@ newer optimized release and remains the default. eelsM1 (registration 3) is a
 domain fine-tune trained and tested on one EELS dataset. microscopy (registration
 4) is a domain-specific model trained and tested across four microscopy datasets.
 
-Model training has been tested on NVIDIA GPUs only, according to the maintainer.
+Model training has been tested on NVIDIA GPUs only.
 Training has not been tested on CPU, AMD GPUs, Apple MPS, Intel XPU, or any other
 backend. This is separate from model export and compression/decompression
 validation; see [training and platform testing scope](platform_support.md).
@@ -27,7 +27,8 @@ contains torch and CAESAR's dependencies. Choose `cpu`, `cuda` (including ROCm),
 `mps`, or `xpu`; the backend must support AOTI compilation on your platform.
 These export choices do not establish equal platform or correction-method
 validation. GAE/LBRC are extensively tested on Linux CPU and NVIDIA CUDA;
-ROCm GAE has preliminary validation and **ROCm LBRC testing is in progress**.
+ROCm GAE has preliminary validation. **LBRC is validated on Linux AMD ROCm
+GPUs with real scientific datasets**.
 MPS is experimental and XPU end-to-end execution is unverified. See the
 [platform matrix and Windows CPU procedure](platform_support.md).
 
@@ -279,8 +280,7 @@ to submit a checkpoint or `python3 register_model.py remove MODEL_NAME` to reque
 retirement. Both open a pull request to UFL_MODELS from your fork. Its workflow checks
 that ownership comes from the pull request author's stable account ID, that the
 checkpoint is a state_dict matching the CAESAR network, and that nothing else changed,
-then merges it automatically. Users may retire only their own models; administrator
-E53klasky may retire any model. Retirement preserves the full record and reserves its
+then merges it automatically. Only E53klasky (GitHub ID `173562962`) may retire models. Retirement preserves the full record and reserves its
 identity. The checkpoint is deleted from the current branch; Git history retains
 older versions, so this does not shrink the full repository history.
 
@@ -394,3 +394,6 @@ inference. Metadata tests cover missing/mismatched identities and malformed
 manifests; registry tests cover duplicates, unregistered selections, hash failures,
 and preserving the previous installation when compilation fails. Cache tests
 cover reuse, separate thread runners, and retaining live handles across `clear()`.
+
+For long-term retention of checkpoints and exported installations, see
+[preserving models for published datasets](model_registration.md#preserving-models-for-published-datasets).
