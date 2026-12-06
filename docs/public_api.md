@@ -248,7 +248,10 @@ build/CAESAR/caesar decompress sample.cae --output restored.bin \
   --verify --original input.bin
 ```
 
-The raw CLI input/output format is float32. Compression requires shape and
+The raw CLI input defaults to float32; pass `--dtype fp64` to read float64.
+Use the same option with `--verify --original` if the original is float64.
+Input file size must match the shape and dtype exactly. Decompressed output
+is float32. Compression requires shape and
 `--n-frame 8`. Decompression reads both from metadata; omit `--shape` and
 `--n-frame`, including when verifying against the original file. The
 `--batch-size`, `--compress-device`, and `--decompress-device` options have been

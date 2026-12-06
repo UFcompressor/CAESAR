@@ -384,7 +384,7 @@ CompressionResult load_complete_metadata(const std::string &filename,
 
 torch::Tensor load_raw_binary(const std::string &bin_path,
                               const std::vector<int64_t> &shape,
-                              bool verbose = false) {
+                              torch::ScalarType dtype, bool verbose = false) {
   std::ifstream file(bin_path, std::ios::binary);
   if (!file.is_open())
     throw std::runtime_error("Cannot open binary file: " + bin_path);
@@ -393,24 +393,35 @@ torch::Tensor load_raw_binary(const std::string &bin_path,
   for (auto d : shape) {
     if (d <= 0)
       throw std::runtime_error("Invalid shape dimension");
+    if (num_elems > std::numeric_limits<size_t>::max() / static_cast<size_t>(d))
+      throw std::runtime_error("Shape is too large");
     num_elems *= static_cast<size_t>(d);
   }
 
-  std::vector<float> buf(num_elems);
-  file.read(reinterpret_cast<char *>(buf.data()),
-            static_cast<std::streamsize>(num_elems * sizeof(float)));
-  if (!file)
-    throw std::runtime_error("Failed to read expected floats from " + bin_path);
-  file.close();
+  const size_t element_size =
+      dtype == torch::kFloat64 ? sizeof(double) : sizeof(float);
+  if (num_elems >
+      static_cast<size_t>(std::numeric_limits<std::streamsize>::max()) /
+          element_size)
+    throw std::runtime_error("Raw input is too large");
+  const auto expected_bytes =
+      static_cast<std::streamsize>(num_elems * element_size);
+  file.seekg(0, std::ios::end);
+  if (file.tellg() != expected_bytes)
+    throw std::runtime_error("File size does not match shape and dtype for " +
+                             bin_path);
+  file.seekg(0, std::ios::beg);
 
-  torch::Tensor t =
-      torch::from_blob(buf.data(), torch::IntArrayRef(shape), torch::kFloat32)
-          .clone();
+  torch::Tensor t = torch::empty(shape, torch::TensorOptions().dtype(dtype));
+  file.read(reinterpret_cast<char *>(t.data_ptr()), expected_bytes);
+  if (!file)
+    throw std::runtime_error("Failed to read raw values from " + bin_path);
+  file.close();
 
   if (verbose) {
     std::cout << "Loaded " << bin_path << " with shape " << t.sizes() << "\n";
-    std::cout << "  Min: " << t.min().item<float>()
-              << ", Max: " << t.max().item<float>() << "\n";
+    std::cout << "  Min: " << t.min().item<double>()
+              << ", Max: " << t.max().item<double>() << "\n";
   }
   return t;
 }
@@ -482,6 +493,9 @@ void print_usage(const char *program_name) {
   std::cout << "  -o, --output <file>      Output file path\n";
   std::cout << "  -s, --shape <shape>      Data shape (e.g., 1,24,256,256)\n";
   std::cout
+      << "  --dtype <fp32|fp64>      Raw input dtype (default: fp32); also\n"
+         "                           applies to --original when verifying\n";
+  std::cout
       << "  -f, --n-frame <n>        Required for compression (must be 8)\n";
   std::cout << "  -t, --timing             Show timing information\n";
   std::cout << "  -v, --verbose            Verbose output\n";
@@ -513,6 +527,7 @@ int compress_file(const std::string &input_file, const std::string &output_file,
                   const std::vector<int64_t> &shape, float error_bound,
                   int n_frame, const std::string &model_type, bool show_timing,
                   bool show_metadata, bool verbose, bool quiet,
+                  torch::ScalarType input_dtype,
                   caesar::CorrectionMethod correction_method) {
   const auto compress_device = select_model_device();
   if (!quiet) {
@@ -525,7 +540,7 @@ int compress_file(const std::string &input_file, const std::string &output_file,
     std::cout << "N-frame: " << n_frame << "\n\n";
   }
 
-  torch::Tensor raw = load_raw_binary(input_file, shape, verbose);
+  torch::Tensor raw = load_raw_binary(input_file, shape, input_dtype, verbose);
 
   if (verbose) {
     std::cout << "Input shape: " << raw.sizes() << "\n";
@@ -586,7 +601,8 @@ int decompress_file(const std::string &input_base,
                     const std::string &output_file, bool show_timing,
                     bool verbose, bool quiet, bool verify,
                     const std::string &original_file,
-                    std::optional<float> requested_bound) {
+                    std::optional<float> requested_bound,
+                    torch::ScalarType original_dtype) {
   const auto decompress_device = select_model_device();
   if (!quiet) {
     std::cout << "=== CAESAR DECOMPRESSION ===\n";
@@ -664,8 +680,8 @@ int decompress_file(const std::string &input_base,
     if (!quiet)
       std::cout << "\n Verifying reconstruction...\n";
 
-    torch::Tensor original =
-        load_raw_binary(original_file, comp.original_shape, false);
+    torch::Tensor original = load_raw_binary(original_file, comp.original_shape,
+                                             original_dtype, false);
     if (original.dim() == 5)
       original = original.narrow(0, 0, 1);
 
@@ -759,6 +775,7 @@ int main(int argc, char *argv[]) {
     std::string input_file = argv[2];
     std::string output_file;
     std::vector<int64_t> shape;
+    torch::ScalarType input_dtype = torch::kFloat32;
     std::optional<float> error_bound;
     auto correction_method = caesar::CorrectionMethod::GAE;
     int n_frame = 0;
@@ -777,6 +794,14 @@ int main(int argc, char *argv[]) {
         output_file = argv[++i];
       } else if ((arg == "-s" || arg == "--shape") && i + 1 < argc) {
         shape = parse_shape(argv[++i]);
+      } else if (arg == "--dtype" && i + 1 < argc) {
+        const std::string value = argv[++i];
+        if (value == "fp32")
+          input_dtype = torch::kFloat32;
+        else if (value == "fp64")
+          input_dtype = torch::kFloat64;
+        else
+          throw std::invalid_argument("--dtype must be fp32 or fp64");
       } else if ((arg == "-e" || arg == "--error-bound") && i + 1 < argc) {
         error_bound = std::stof(argv[++i]);
       } else if ((arg == "-f" || arg == "--n-frame") && i + 1 < argc) {
@@ -817,7 +842,7 @@ int main(int argc, char *argv[]) {
       return compress_file(input_file, output_file, shape,
                            error_bound.value_or(0.001f), n_frame, model_type,
                            show_timing, show_metadata, verbose, quiet,
-                           correction_method);
+                           input_dtype, correction_method);
 
     } else if (command == "decompress") {
       if (n_frame != 0 || !shape.empty())
@@ -836,7 +861,8 @@ int main(int argc, char *argv[]) {
         throw std::invalid_argument("--verify requires --original <file>");
 
       return decompress_file(input_file, output_file, show_timing, verbose,
-                             quiet, verify, original_file, error_bound);
+                             quiet, verify, original_file, error_bound,
+                             input_dtype);
     }
 
     return 0;
