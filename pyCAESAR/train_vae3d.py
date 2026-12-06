@@ -384,7 +384,7 @@ def get_argument():
         "--sr_dim", type=int, default=16, help="Number of epochs for training"
     )
 
-    parser.add_argument("--lr", type=float, default=0.001, help="Learning rate")
+    parser.add_argument("--lr", type=float, default=0.0004, help="Learning rate")
     parser.add_argument(
         "--lr_gamma", type=float, default=0.5, help="Learning rate gamma"
     )

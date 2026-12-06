@@ -34,3 +34,6 @@ exported_model.lock/
 
 # Individual developer exports
 exported_model_dev/
+
+# snapshots for checkpoint models
+snapshots
