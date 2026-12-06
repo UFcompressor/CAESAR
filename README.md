@@ -30,17 +30,17 @@ It encodes data into a compact latent space and uses learned priors for informat
 GAE and LBRC are extensively tested on Linux CPU and Linux NVIDIA CUDA,
 which is the primary GPU deployment platform. CPU builds and GAE/LBRC tests
 are included in Linux, macOS, and Windows CI. NGLR has more limited validation.
-AMD ROCm has preliminary GAE validation; **LBRC testing is in progress**.
+AMD ROCm has preliminary GAE validation. **LBRC is validated on Linux AMD
+ROCm GPUs with real scientific datasets**.
 Apple MPS is experimental, Intel XPU is unverified, and Windows GPU execution
 has not been verified. See the [platform compatibility matrix](docs/platform_support.md)
 for method-specific confidence, CI scope, and known limitations.
 
-Model training has been tested on **NVIDIA GPUs only**, as reported by the
-maintainer. Training has not been tested on CPU, AMD GPUs, Apple MPS, Intel XPU,
+Model training has been tested on **NVIDIA GPUs only**. Training has not been tested on CPU, AMD GPUs, Apple MPS, Intel XPU,
 or any other backend. Training validation is separate from the compression and
 decompression testing summarized above.
 
-> **Reference:** Shaw et al., _CAESAR: A Unified Framework of Foundation and Generative Models for Efficient Compression of Scientific Data_
+> **Reference:** Li et al., _CAESAR: A Unified Framework for Foundation and Generative Models for Efficient Compression of Scientific Data_, Applied Sciences 15(16), 8977 (2025). [Paper](https://doi.org/10.3390/app15168977)
 
 ---
 
@@ -205,12 +205,13 @@ Compile a model before configuring and building CAESAR with CMake.
 ```bash
 # Aligned available-model table, descriptions, and checkpoint identities
 python3 model_registry.py --list
-python3 model_registry.py caesar_v2
+python3 model_registry.py caesar-v3
 python3 compile_model.py cpu
 ```
 
 CAESAR v1 is the original foundation model (`caesar_v.pt`); CAESAR v2 is
-its newer optimized foundation model (`model_bs64_ep100k.pt`) and the default.
+its newer optimized foundation model (`model_bs64_ep100k.pt`). The current
+catalog default is `caesar-v3` (registration 9).
 Compilation verifies the selected checkpoint's SHA-256. For offline in situ or
 individual developer exports without registry approval, see
 [local bypass compilation](docs/models.md#individual-developer-and-in-situ-bypass). See [model installation and identity](docs/models.md)
@@ -459,6 +460,10 @@ GPU-specific dependencies (CUDA, nvCOMP, MPS-compatible torch builds) are covere
 
 ## Citation
 
+The published [v1.0.0 release](https://github.com/UFcompressor/CAESAR/releases/tag/v1.0.0)
+points to commit `6a633f45f024b3817388d8b3346377c40bfe3fd9`. Cite the exact
+revision used for an experiment when using subsequent changes.
+
 If you use CAESAR in your research, please cite the following works:
 
 ```bibtex
@@ -491,8 +496,15 @@ For questions, bug reports, or contributions, please open an issue on [GitHub](h
 
 ## References
 
+CAESAR builds on the original Python implementation and its learned compression
+methods. The native reconstruction network includes a BCRN super-resolution
+stage. Python model components use CompressAI.
+
 | Resource                 | Link                                                                           |
 | ------------------------ | ------------------------------------------------------------------------------ |
+| CAESAR framework paper | [Li et al. (2025)](https://doi.org/10.3390/app15168977) |
+| Latent diffusion | [Li et al. (2025), arXiv:2507.02129](https://arxiv.org/abs/2507.02129) |
+| CompressAI paper | [Bégaint et al. (2020), arXiv:2011.03029](https://arxiv.org/abs/2011.03029) |
 | Original CAESAR (Python) | [Shaw-git/CAESAR](https://github.com/Shaw-git/CAESAR)                          |
 | NVIDIA nvCOMP            | [developer.nvidia.com/nvcomp](https://developer.nvidia.com/nvcomp)             |
 | CUDA Toolkit             | [developer.nvidia.com/cuda-toolkit](https://developer.nvidia.com/cuda-toolkit) |

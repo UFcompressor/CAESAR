@@ -1,6 +1,6 @@
 # Migrating CompressCAESAR to the CAESAR serializer
 
-Status: external ADIOS2 integration is complete, as confirmed by the maintainer.
+Status: external ADIOS2 integration is complete.
 The following describes the migration contract for reference.
 
 Use `models/serialization.h` from the updated CAESAR installation in the

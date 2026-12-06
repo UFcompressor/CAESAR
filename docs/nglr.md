@@ -2,17 +2,27 @@
 
 NGLR trains a fresh native C++ network for each compression call, using the
 original input and the CAESAR foundation-model reconstruction. It does not load
-a pretrained NGLR checkpoint. The network follows `tests/NGLR_train.py`: seven
+a pretrained NGLR checkpoint. The network is implemented in `CAESAR/models/nglr_network.cpp` and uses seven
 reconstruction feature channels, residual Conv3D/GroupNorm blocks, eight causal
 Lorenzo context channels, and a pointwise fusion network.
 
-Select correction with the existing compression call's optional arguments:
+Select NGLR and its training options through `CompressionConfig`:
 
 ```cpp
-nglr::NGLRTrainOptions training; // 50 epochs maximum, batch size 8
-training.epochs = 50;
-auto result = compressor.compress(config, batch_size, rel_eb,
-                                 caesar::CorrectionMethod::NGLR, training);
+#include <caesar/models/caesar_compress.h>
+#include <caesar/models/caesar_decompress.h>
+
+// data is the application's input tensor.
+CompressionConfig config;
+config.memory_data = data;
+config.n_frame = 8;
+config.correction_method = caesar::CorrectionMethod::NGLR;
+config.nglr_options.epochs = 50;
+
+Compressor compressor;
+auto result = compressor.compress(config, 0.001f);
+Decompressor decompressor;
+auto reconstructed = decompressor.decompress(result);
 ```
 
 `CorrectionMethod` has fixed byte values `GAE=0`, `LBRC=1`, and `NGLR=2`.
@@ -41,12 +51,8 @@ layout and scale estimates, and builds contexts per minibatch to limit retained
 context memory. Large block/batch configurations still require substantial memory.
 
 The direct NGLR API accepts an optional `codec_device` for compression and
-decompression. Use the same device for both predictor paths; cross-device
-prediction equivalence is not established. `test_nglr_compare` requires CUDA
-and explicitly uses `cuda:0` for training and both codec inference paths.
-Normalization, quantization, and bitplane/Zstd processing still use CPU.
-Run this comparison on the GPU host with
-`build/tests/test_nglr_compare /path/to/compare_out` after rebuilding.
+decompression. Use the same device for both predictor paths. Normalization,
+quantization, and bitplane/Zstd processing use CPU tensors.
 
 ## Saved metadata
 
@@ -64,7 +70,7 @@ correction bytes. The implemented version-1 CAESAR serializer also preserves all
 weights, and correction bytes through `serialize`/`deserialize` and `save`/`load`;
 see [saving complete results](public_api.md#saving-complete-results).
 
-External ADIOS2 integration is complete, as confirmed by the maintainer. The
+External ADIOS2 integration is complete. The
 NGLR fields above are part of the serialized result used by that integration.
 
 ## Commands and verification
@@ -83,18 +89,12 @@ in `test_caesarC.cpp` or `test_caesarCD.cpp`; it defaults to `GAE`. The D test r
 the method saved by C. There is no correction command-line argument for these tests.
 These commands are for later user-run pipeline validation, not unit tests.
 
-CPU unit tests require no trained foundation model execution:
+The standalone correction test runs with:
 
 ```sh
-build/tests/test_correction_method
-build/tests/test_nglr_metadata
 build/tests/test_NGLR
-build/tests/test_nglr_file_metadata
 ```
 
-The tests cover correction selection, metadata validation, optimizer updates under
-an enclosing inference-mode guard, early stopping, weight reload, correction
-codec reconstruction on synthetic tensors, constant/no-correction cases, malformed
-payloads, and file metadata. They do not
-establish full-pipeline error bounds, GPU behavior, or cross-platform portability.
-The separate temporary three-error-bound test is intentionally deferred.
+It checks NGLR training, saved weights, correction reconstruction, and invalid
+inputs. Full-pipeline accuracy and cross-device portability require separate
+round-trip validation.
