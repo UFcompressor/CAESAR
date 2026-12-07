@@ -6,7 +6,7 @@ The six-node Riker run (job 221030) completed with 12 GPU ranks, global batch 12
 
 The distributed ADIOS path uses stored writer-block metadata and reads assigned blocks directly. It retains block Start, Count, and BlockID, stages data for GPU processing, and transfers only needed boundary pieces between ranks. This path is intended to preserve the input file's I/O decomposition instead of making every rank read a large slab. ADIOS2 BP-family input is the primary target for multi-node training.
 
-The project owner committed the AMD and LBRC work and verified that LBRC runs on an AMD GPU.
+The project owner verified that GAE and LBRC work on an AMD GPU. Rare, minor GAE issues remain.
 
 Release mode is the default. Rank 0 reports loading, training progress, saved weights, validation and completion. Use `--debug` for per-rank device, block and timing details. The dedicated shard plan, NCCL check and I/O benchmark also report their diagnostics.
 

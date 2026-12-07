@@ -27,8 +27,8 @@ contains torch and CAESAR's dependencies. Choose `cpu`, `cuda` (including ROCm),
 `mps`, or `xpu`; the backend must support AOTI compilation on your platform.
 These export choices do not establish equal platform or correction-method
 validation. GAE/LBRC are extensively tested on Linux CPU and NVIDIA CUDA;
-ROCm GAE has preliminary validation. **LBRC is validated on Linux AMD ROCm
-GPUs with real scientific datasets**.
+GAE and LBRC have been tested and work on Linux AMD ROCm GPUs. LBRC has been
+validated with real scientific datasets; rare, minor GAE issues remain.
 MPS is experimental and XPU end-to-end execution is unverified. See the
 [platform matrix and Windows CPU procedure](platform_support.md).
 

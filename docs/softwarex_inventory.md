@@ -188,7 +188,7 @@ The foundation weights, compiled packages, and probability tables remain externa
 | --- | --- | --- |
 | Linux CPU | CMake/native LibTorch implementation, CPU rANS/Zstandard, CPU model export, examples and documented previous round trips. | Full pipeline was not rerun during this inventory. |
 | NVIDIA CUDA | CUDA model selection, NVIDIA-only rANS kernels, tensor correction operations, optional nvCOMP. | Current hardware execution, performance, and full-pipeline correctness. |
-| AMD ROCm | HIP/ROCm build branches and PyTorch's CUDA-style device interface; CUDA rANS is explicitly excluded, so entropy coding uses CPU. | Actual ROCm build/export/run compatibility and correction-path behavior. |
+| AMD ROCm | HIP/ROCm build branches and PyTorch's CUDA-style device interface; CUDA rANS is explicitly excluded, so entropy coding uses CPU. The project owner reports that GAE and LBRC were tested and work on AMD GPUs, with rare, minor GAE issues. | Exact run configuration and results were not inspected during this inventory. |
 | Apple MPS | Export option/device selection and MPS-specific tensor handling; MPS float64 input is rejected. | Successful AOTI export/loading and all needed operators, including PCA eigendecomposition. |
 | Intel XPU | Export/manifest option and conditional native device selection. | End-to-end support. The top-level GAE device string currently distinguishes CUDA/MPS and otherwise selects CPU, so an XPU option does not imply a fully accelerated path. |
 | macOS/Windows host support | Platform-specific executable discovery, CMake branches, and CI workflow definitions; passing builds/tests reported by the author. | Exact run/release/configuration records were not inspected in this review. |

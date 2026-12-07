@@ -53,9 +53,9 @@ new process so that cached runners and tables stay consistent.
   Filtering and possibly padding can make actual error exceed it. Check the
   reconstructed data when changing these paths.
 - **Platform support:** GAE/LBRC have extensive Linux CPU and NVIDIA testing.
-  Local CPU tests do not establish GPU or cross-platform behavior. ROCm GAE has
-  preliminary validation. LBRC is validated on Linux AMD
-  ROCm GPUs with real scientific datasets. MPS is experimental
+  Local CPU tests do not establish GPU or cross-platform behavior. GAE and LBRC
+  have been tested and work on Linux AMD ROCm GPUs. LBRC has been validated with
+  real scientific datasets; rare, minor GAE issues remain. MPS is experimental
   (float64 unsupported); XPU and Windows GPU execution are unverified. See the
   [platform matrix](platform_support.md) for evidence and CI limitations.
 - **ADIOS integration:** Preserve the information needed to identify the model

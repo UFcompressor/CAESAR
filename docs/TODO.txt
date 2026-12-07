@@ -8,12 +8,12 @@
 - CPU builds and GAE/LBRC tests are included in Linux/macOS/Windows CI; Windows
   skips test_model_cache and uses Release, which disables assertion-based checks.
   NGLR end-to-end accuracy is not established by these CI jobs.
-- AMD ROCm GAE has preliminary validation. The maintainer confirms LBRC
-  validation on Linux AMD ROCm GPUs with real scientific datasets. NGLR
+- GAE and LBRC have been tested and work on Linux AMD ROCm GPUs. LBRC has been
+  validated with real scientific datasets; rare, minor GAE issues remain. NGLR
   is insufficiently validated. MPS is experimental, with GAE demonstrated only
   for selected, less stringent targets. XPU and Windows GPU are not verified.
 - See docs/platform_support.md for the full matrix, CI scope, Windows build,
-  and AMD LBRC validation record.
+  and AMD GAE/LBRC validation status.
 
 ## Known behavior to preserve and investigate
 
@@ -66,13 +66,6 @@
 
 - [ ] Make GPU-compressed data portable to CPU decompression by serializing latent indexes and ensuring the matching `*.bin` probability tables travel with the compressed data or its model artifact. Evaluate bit packing for indexes after checking their value range.
 - [ ] Investigate filtering, padding, and error-bound failures with focused reproductions.
-- [ ] Expose the C++ implementation to Python through pybind11.
-- [ ] Improve model training with distributed learning.
-- [ ] Evaluate federated learning after the distributed training work.
-- [ ] Investigate decompression performance, including the cost of nvCOMP decompression calls.
-- [ ] Find ways to further reduce LBRC memory use, which has improved substantially.
-- [ ] Investigate tiny values becoming zero and precision loss within float32 range.
-  Evaluate conversion error against the original input and requested error
-  target, since checking only the converted float32 data hides casting error.
+- [ ] Make installation easier with platform-specific instructions and install scripts for Windows, macOS, and Linux, a simpler `pip install` path, and streamlined Linux GPU setup.
 
 These are plans and known issues, not requirements for unrelated changes currently in progress.
