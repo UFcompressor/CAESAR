@@ -30,8 +30,8 @@ It encodes data into a compact latent space and uses learned priors for informat
 GAE and LBRC are extensively tested on Linux CPU and Linux NVIDIA CUDA,
 which is the primary GPU deployment platform. CPU builds and GAE/LBRC tests
 are included in Linux, macOS, and Windows CI. NGLR has more limited validation.
-AMD ROCm has preliminary GAE validation. **LBRC is validated on Linux AMD
-ROCm GPUs with real scientific datasets**.
+GAE and LBRC have been tested and work on Linux AMD ROCm GPUs. LBRC has been
+validated with real scientific datasets. Rare, minor GAE issues remain.
 Apple MPS is experimental, Intel XPU is unverified, and Windows GPU execution
 has not been verified. See the [platform compatibility matrix](docs/platform_support.md)
 for method-specific confidence, CI scope, and known limitations.
@@ -463,11 +463,7 @@ GPU-specific dependencies (CUDA, nvCOMP, MPS-compatible torch builds) are covere
 
 ## Citation
 
-The published [v1.0.0 release](https://github.com/UFcompressor/CAESAR/releases/tag/v1.0.0)
-points to commit `6a633f45f024b3817388d8b3346377c40bfe3fd9`. Cite the exact
-revision used for an experiment when using subsequent changes.
-
-If you use CAESAR in your research, please cite the following works:
+If you use CAESAR in your research, please cite the following work:
 
 ```bibtex
 @inproceedings{li2025foundation,
@@ -477,15 +473,6 @@ If you use CAESAR in your research, please cite the following works:
   pages        = {368--380},
   year         = {2025},
   organization = {Springer}
-}
-```
-
-```bibtex
-@article{li2025generative,
-  title   = {Generative Latent Diffusion for Efficient Spatiotemporal Data Reduction},
-  author  = {Li, Xiao and Zhu, Liangji and Rangarajan, Anand and Ranka, Sanjay},
-  journal = {arXiv preprint arXiv:2507.02129},
-  year    = {2025}
 }
 ```
 

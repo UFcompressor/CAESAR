@@ -23,8 +23,9 @@ GAE is the default correction method. `LBRC` and `NGLR` are alternatives;
 `config.nglr_options` controls NGLR correction training. Requested relative error
 bounds remain targets to validate on the actual data, not unconditional guarantees.
 GAE and LBRC are extensively tested on Linux CPU and Linux NVIDIA CUDA. NGLR
-has more limited validation and may encounter issues. Other backends have
-method-specific testing status; see the [platform matrix](platform_support.md),
+has more limited validation and may encounter issues. GAE and LBRC have also
+been tested and work on Linux AMD ROCm GPUs; rare, minor GAE issues remain.
+Other backends have method-specific testing status; see the [platform matrix](platform_support.md),
 [known limitations](TODO.txt), and [NGLR](nglr.md).
 
 ## Shapes and ownership

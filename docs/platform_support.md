@@ -18,22 +18,22 @@ training is distinct from foundation-model training in this statement.
 
 ## Compatibility matrix
 
-| Operating system      | Compute backend | GAE                    | LBRC                      | NGLR                              | Verification scope                                                                                           |
-| --------------------- | --------------- | ---------------------- | ------------------------- | --------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| Operating system      | Compute backend | GAE                       | LBRC                      | NGLR                              | Verification scope                                                                                           |
+| --------------------- | --------------- | ------------------------- | ------------------------- | --------------------------------- | ------------------------------------------------------------------------------------------------------------ |
 | Linux                 | CPU             | Extensively tested     | Extensively tested        | Experimental / limited validation | GAE/LBRC tested in normal configurations; CPU CI also exercises both.                   |
 | Linux                 | NVIDIA CUDA     | Extensively tested     | Extensively tested        | Experimental / limited validation | Primary, most extensively tested GPU deployment; extensive application testing.              |
 | Windows               | CPU             | CI-tested              | CI-tested                 | Not established by CI             | MSVC/Conda CPU workflow; Release assertions and model-cache exclusion limit coverage.                        |
 | Windows               | GPU             | Not verified           | Not verified              | Not verified                      | No verified Windows GPU execution.                                                                           |
 | macOS                 | CPU             | CI-tested              | CI-tested                 | Not established by CI             | CPU model export and Debug build in the workflow.                                                            |
 | macOS / Apple Silicon | MPS             | Experimental / limited | Not sufficiently verified | Not sufficiently verified         | GAE has worked for selected, less stringent targets; more stringent targets remain insufficiently validated. |
-| Linux                 | AMD ROCm        | Preliminary validation | **Validated**             | Not sufficiently verified         | LBRC validated on real scientific datasets; GAE has preliminary execution evidence.                             |
+| Linux                 | AMD ROCm        | Tested; rare minor issues | Validated                 | Not sufficiently verified         | GAE and LBRC work on AMD GPUs; LBRC validated on real scientific datasets.                                   |
 | Backend-dependent OS  | Intel XPU       | Not verified           | Not verified              | Not verified                      | Device/export path exists; verified end-to-end execution is not established.                                 |
 
 “Extensively tested” describes substantial use and testing, not a mathematical
 error guarantee for every input. “CI-tested” has the narrower scope described
-below. “Preliminary validation” describes selected execution evidence, not a
-representative dataset/error-target campaign. “Experimental / limited” and
-“Not sufficiently verified” require further numerical and compatibility checks.
+below. The AMD GAE entry records working GPU execution with rare, minor issues.
+“Experimental / limited” and “Not sufficiently verified” require further
+numerical and compatibility checks.
 “Not verified” does not assert
 that an implementation is absent or that execution must fail.
 
@@ -53,7 +53,9 @@ with GAE and LBRC. See [NGLR](nglr.md).
   [the runtime guard](../CAESAR/models/range_coder/rans_cuda.cpp) excludes
   `USE_ROCM`. ROCm exposes its device through PyTorch's `cuda` API but uses CPU
   entropy coding in place of NVIDIA CUDA rANS. CPU and MPS also use CPU entropy
-  coding. ROCm LBRC has been validated on real scientific datasets. ROCm NGLR remains insufficiently validated.
+  coding. ROCm GAE and LBRC have been tested and work on AMD GPUs. LBRC has been
+  validated on real scientific datasets; rare, minor GAE issues remain. ROCm
+  NGLR remains insufficiently validated.
 - **nvCOMP** is an NVIDIA-specific lossless acceleration library, distinct from
   neural inference and rANS. Its use depends on build/runtime paths. Although
   optional in the broader architecture, the current NVIDIA CUDA CMake path
