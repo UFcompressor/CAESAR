@@ -4,8 +4,6 @@
 #include "models/caesar_compress.h"
 #include "models/caesar_decompress.h"
 
-// The CLI reports in-memory CPU-to-CPU codec time. Wait for queued GPU work
-// before starting and after finishing each measured operation.
 void synchronize_timed_device(const torch::Device &device) {
 #ifdef USE_CUDA
   if (device.is_cuda())
@@ -561,12 +559,11 @@ int compress_file(const std::string &input_file, const std::string &output_file,
 
   CompressionConfig config;
   config.memory_data = raw;
-
   config.n_frame = n_frame;
+  config.correction_method = correction_method;
 
   synchronize_timed_device(compress_device);
   auto start_time_c = std::chrono::high_resolution_clock::now();
-  config.correction_method = correction_method;
   CompressionResult comp = compressor.compress(config, error_bound);
   synchronize_timed_device(compress_device);
   auto end_time_c = std::chrono::high_resolution_clock::now();
@@ -666,10 +663,9 @@ int decompress_file(const std::string &input_base,
   synchronize_timed_device(decompress_device);
   auto start_time_d = std::chrono::high_resolution_clock::now();
   torch::Tensor recon = decompressor.decompress(comp);
-  // Return the full reconstructed tensor to host memory before stopping time.
-  torch::Tensor restored = recon.to(torch::kCPU).contiguous();
   synchronize_timed_device(decompress_device);
   auto end_time_d = std::chrono::high_resolution_clock::now();
+  torch::Tensor restored = recon.to(torch::kCPU).contiguous();
 
   std::chrono::duration<double> decompression_time = end_time_d - start_time_d;
 
