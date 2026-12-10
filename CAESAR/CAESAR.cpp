@@ -4,6 +4,17 @@
 #include "models/caesar_compress.h"
 #include "models/caesar_decompress.h"
 
+// The CLI reports in-memory CPU-to-CPU codec time. Wait for queued GPU work
+// before starting and after finishing each measured operation.
+void synchronize_timed_device(const torch::Device &device) {
+#ifdef USE_CUDA
+  if (device.is_cuda())
+    torch::cuda::synchronize();
+#else
+  (void)device;
+#endif
+}
+
 void save_complete_metadata(const std::string &filename,
                             const CompressionResult &comp, float error_bound) {
   std::ofstream file(filename, std::ios::binary);
@@ -553,9 +564,11 @@ int compress_file(const std::string &input_file, const std::string &output_file,
 
   config.n_frame = n_frame;
 
+  synchronize_timed_device(compress_device);
   auto start_time_c = std::chrono::high_resolution_clock::now();
   config.correction_method = correction_method;
   CompressionResult comp = compressor.compress(config, error_bound);
+  synchronize_timed_device(compress_device);
   auto end_time_c = std::chrono::high_resolution_clock::now();
 
   std::chrono::duration<double> compression_time = end_time_c - start_time_c;
@@ -649,9 +662,13 @@ int decompress_file(const std::string &input_base,
 
   std::cout << "Metadata loaded successfully\n";
 
-  auto start_time_d = std::chrono::high_resolution_clock::now();
   Decompressor decompressor;
+  synchronize_timed_device(decompress_device);
+  auto start_time_d = std::chrono::high_resolution_clock::now();
   torch::Tensor recon = decompressor.decompress(comp);
+  // Return the full reconstructed tensor to host memory before stopping time.
+  torch::Tensor restored = recon.to(torch::kCPU).contiguous();
+  synchronize_timed_device(decompress_device);
   auto end_time_d = std::chrono::high_resolution_clock::now();
 
   std::chrono::duration<double> decompression_time = end_time_d - start_time_d;
@@ -661,16 +678,14 @@ int decompress_file(const std::string &input_base,
               << " s\n";
   }
 
-  if (!recon.defined() || recon.numel() == 0) {
+  if (!restored.defined() || restored.numel() == 0) {
     std::cerr << "Error: Decompression failed - empty tensor\n";
     return 1;
   }
 
   if (verbose) {
-    std::cout << "Reconstructed tensor shape: " << recon.sizes() << "\n";
+    std::cout << "Reconstructed tensor shape: " << restored.sizes() << "\n";
   }
-
-  torch::Tensor restored = recon;
 
   if (verbose) {
     std::cout << "Restored tensor shape: " << restored.sizes() << "\n";
