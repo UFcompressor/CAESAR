@@ -665,7 +665,6 @@ int decompress_file(const std::string &input_base,
   torch::Tensor recon = decompressor.decompress(comp);
   synchronize_timed_device(decompress_device);
   auto end_time_d = std::chrono::high_resolution_clock::now();
-  torch::Tensor restored = recon.to(torch::kCPU).contiguous();
 
   std::chrono::duration<double> decompression_time = end_time_d - start_time_d;
 
@@ -674,17 +673,14 @@ int decompress_file(const std::string &input_base,
               << " s\n";
   }
 
-  if (!restored.defined() || restored.numel() == 0) {
+  if (!recon.defined() || recon.numel() == 0) {
     std::cerr << "Error: Decompression failed - empty tensor\n";
     return 1;
   }
 
   if (verbose) {
-    std::cout << "Reconstructed tensor shape: " << restored.sizes() << "\n";
-  }
-
-  if (verbose) {
-    std::cout << "Restored tensor shape: " << restored.sizes() << "\n";
+    std::cout << "Reconstructed tensor shape: " << recon.sizes() << "\n";
+    std::cout << "Restored tensor shape: " << recon.sizes() << "\n";
   }
 
   if (verify) {
@@ -697,7 +693,7 @@ int decompress_file(const std::string &input_base,
       original = original.narrow(0, 0, 1);
 
     torch::Tensor orig_cpu = original.to(torch::kCPU, torch::kFloat64);
-    torch::Tensor recon_cpu = restored.to(torch::kCPU, torch::kFloat64);
+    torch::Tensor recon_cpu = recon.to(torch::kCPU, torch::kFloat64);
 
     torch::Tensor diff = recon_cpu - orig_cpu;
     double mse = diff.pow(2).mean().item<double>();
@@ -724,7 +720,7 @@ int decompress_file(const std::string &input_base,
     }
   }
 
-  save_tensor_to_bin(restored, output_file, verbose);
+  save_tensor_to_bin(recon, output_file, verbose);
 
   if (!quiet) {
     std::cout << "\n Decompression complete!\n";
