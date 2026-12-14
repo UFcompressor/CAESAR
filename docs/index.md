@@ -16,6 +16,7 @@ platform_support
 architecture
 public_api
 adios_serialization
+distributed_finetuning
 nglr
 models
 model_registration
