@@ -348,8 +348,7 @@ void compress(const torch::Tensor &original, const torch::Tensor &recons,
   // Decode must use a compatible predictor device with these exact weights.
   NGLRModel codec(m, codec_device);
   std::vector<uint8_t> encoded;
-  // The codec defaults to CPU. Transfer only its final inputs, after training,
-  // instead of moving the original fields to CPU before quantization.
+  // With the same training and codec device these are no-ops.
   q = q.to(codec_device);
   rn = rn.to(codec_device);
   nglr_encode_quantized(q, rn, codec, qm, encoded, options.zstd_level);

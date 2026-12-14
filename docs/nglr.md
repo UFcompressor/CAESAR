@@ -57,21 +57,30 @@ not replace the separate reconstructed-NRMSE check.
 
 ## Device and memory use
 
-Normalization, the quantization-step search, and training use the compressor's
-device. CUDA model builds keep repeated quantization checks on the GPU.
-Strict diagonal correction encoding and
-decoding default to CPU float32 network inference. This makes the NGLR
-predictor execution path consistent; it does not resolve the foundation model's
-existing GPU-to-CPU latent-index portability issue. Training precomputes block
-layout and scale estimates, and builds contexts per minibatch to limit retained
-context memory. Large block/batch configurations still require substantial memory.
-Correction encoding reuses the quantized field and normalized reconstruction
-from training; the standalone encoder processes one block at a time.
+Normalization, quantization and training use the compressor's device.
+With an NVIDIA CUDA model and nvCOMP, CAESAR keeps the quantized field
+and normalized reconstruction on the GPU for neural prediction, zigzag
+encoding and bitplane packing. Each block's planes are compressed together
+using nvCOMP Zstd. The CPU assembles the compressed bytes and metadata.
+The CPU codec uses the configured Zstd level. nvCOMP uses its own defaults.
+
+On decompression the shared nvCOMP helper returns packed planes in host
+memory. NGLR uploads one block of packed planes at a time for CUDA
+unpacking, diagonal prediction and reconstruction. Training builds
+contexts per minibatch. Large blocks or batches can still use substantial
+GPU memory.
+
+The correction payload records which predictor to use. CAESAR reads
+version 1 corrections with the CPU predictor, including older files trained
+on CUDA. Version 2 corrections require a CUDA predictor, nvCOMP and an
+updated reader. The outer CAESAR serialization and NGLR metadata layout
+are unchanged. Use compatible GPU and PyTorch environments for both
+directions because a difference in rounded predictions can propagate
+through subsequent diagonals.
 
 The direct NGLR API accepts an optional `codec_device` for compression and
-decompression. Use the same device for both predictor paths. Final quantized
-data and normalized reconstruction are moved to the codec device after
-training. Bitplane/Zstd processing uses CPU data.
+decompression. It defaults to CPU. Pass the same CUDA device for training,
+encoding and decoding to use the GPU path.
 
 ## Running on multiple GPUs
 

@@ -1,4 +1,10 @@
 #include "nglr.h"
+#include "nglr_codec.h"
+
+#if defined(USE_CUDA) && defined(ENABLE_NVCOMP)
+#include "gpu_lossess.h"
+#include <c10/cuda/CUDAGuard.h>
+#endif
 
 #include <array>
 #include <cmath>
@@ -11,7 +17,17 @@ namespace nglr {
 namespace {
 
 constexpr std::array<char, 8> kMagic{{'N', 'G', 'L', 'R', 'M', 'E', 'M', '1'}};
-constexpr uint32_t kFormatVersion = 1;
+constexpr uint32_t kZstdVersion = 1;
+constexpr uint32_t kCudaNvcompVersion = 2;
+
+bool use_nvcomp(torch::Device device) {
+#if defined(USE_CUDA) && defined(ENABLE_NVCOMP)
+  return device.is_cuda();
+#else
+  (void)device;
+  return false;
+#endif
+}
 
 [[noreturn]] void fail(const std::string &message) {
   throw std::runtime_error("nglr: " + message);
@@ -52,13 +68,11 @@ public:
     pos_ += sizeof(T);
     return value;
   }
-  std::vector<uint8_t> get_bytes(size_t count) {
+  const uint8_t *read(size_t count) {
     need(count);
-    std::vector<uint8_t> out(bytes_.begin() + static_cast<std::ptrdiff_t>(pos_),
-                             bytes_.begin() +
-                                 static_cast<std::ptrdiff_t>(pos_ + count));
+    const auto *data = bytes_.data() + pos_;
     pos_ += count;
-    return out;
+    return data;
   }
   bool at_end() const { return pos_ == bytes_.size(); }
 
@@ -70,6 +84,16 @@ private:
   const std::vector<uint8_t> &bytes_;
   size_t pos_ = 0;
 };
+
+uint32_t read_version(ByteReader &reader) {
+  require(std::memcmp(reader.read(kMagic.size()), kMagic.data(),
+                      kMagic.size()) == 0,
+          "bad correction payload magic");
+  const auto version = reader.get<uint32_t>();
+  require(version == kZstdVersion || version == kCudaNvcompVersion,
+          "unsupported correction payload version");
+  return version;
+}
 
 std::vector<uint8_t> zstd_compress(const std::vector<uint8_t> &source,
                                    int level) {
@@ -83,11 +107,11 @@ std::vector<uint8_t> zstd_compress(const std::vector<uint8_t> &source,
   return out;
 }
 
-std::vector<uint8_t> zstd_decompress(const std::vector<uint8_t> &source,
+std::vector<uint8_t> zstd_decompress(const uint8_t *source, size_t source_size,
                                      size_t output_size) {
   std::vector<uint8_t> out(output_size);
   const size_t written =
-      ZSTD_decompress(out.data(), out.size(), source.data(), source.size());
+      ZSTD_decompress(out.data(), out.size(), source, source_size);
   if (ZSTD_isError(written) || written != output_size)
     fail("zstd decompression failed or produced an unexpected size");
   return out;
@@ -239,7 +263,7 @@ torch::Tensor strict_delta_encode(const NGLRModel &model,
   require(delta.min().item<int64_t>() >= INT32_MIN &&
               delta.max().item<int64_t>() <= INT32_MAX,
           "neural residual exceeds int32 bitplane range");
-  return delta.to(torch::kCPU, torch::kInt32).contiguous();
+  return delta.to(torch::kInt32).contiguous();
 }
 
 torch::Tensor strict_delta_decode(const NGLRModel &model,
@@ -275,7 +299,7 @@ torch::Tensor strict_delta_decode(const NGLRModel &model,
   require(qhat.min().item<int64_t>() >= INT32_MIN &&
               qhat.max().item<int64_t>() <= INT32_MAX,
           "decoded residual exceeds int32 range");
-  return qhat.to(torch::kCPU, torch::kInt32).contiguous();
+  return qhat.to(torch::kInt32).contiguous();
 }
 
 struct EncodedBlock {
@@ -284,11 +308,43 @@ struct EncodedBlock {
   std::vector<std::vector<uint8_t>> streams;
 };
 
+uint32_t bit_width(uint32_t max_value) {
+  uint32_t bits = 1;
+  while (bits < 32 && (max_value >> bits) != 0)
+    ++bits;
+  return bits;
+}
+
 EncodedBlock encode_bitplanes(const torch::Tensor &delta, int level,
                               NGLREncodeStats &stats) {
-  const auto flat = delta.contiguous().view({-1});
+  const uint64_t count = static_cast<uint64_t>(delta.numel());
+#if defined(USE_CUDA) && defined(ENABLE_NVCOMP)
+  if (use_nvcomp(delta.device())) {
+    c10::cuda::CUDAGuard guard(delta.device());
+    const auto zz = detail::zigzag(delta);
+    // Only read block statistics and the final compressed streams on host.
+    const auto summary =
+        torch::stack(
+            {zz.max(), delta.to(torch::kInt64).abs().sum(), delta.eq(0).sum()})
+            .cpu();
+    const auto *s = summary.data_ptr<int64_t>();
+    const auto bits = bit_width(static_cast<uint32_t>(s[0]));
+    stats.delta_abs_mean += static_cast<double>(s[1]);
+    stats.delta_zero_count += s[2];
+    const auto compressed =
+        nvcomp_batch_compress(detail::pack_planes(zz, bits));
+    EncodedBlock result{bits, count, {}};
+    result.streams.reserve(bits);
+    for (const auto &plane : compressed) {
+      stats.uncompressed_bitplane_bytes += plane.rawBytes;
+      const auto *p = plane.compressed.data_ptr<uint8_t>();
+      result.streams.emplace_back(p, p + plane.compressed.numel());
+    }
+    return result;
+  }
+#endif
+  const auto flat = delta.cpu().contiguous().view({-1});
   const auto *values = flat.data_ptr<int32_t>();
-  const uint64_t count = static_cast<uint64_t>(flat.numel());
   uint32_t max_value = 0;
   for (uint64_t i = 0; i < count; ++i) {
     const uint32_t zigzag = (static_cast<uint32_t>(values[i]) << 1) ^
@@ -297,9 +353,7 @@ EncodedBlock encode_bitplanes(const torch::Tensor &delta, int level,
     stats.delta_abs_mean += std::abs(static_cast<double>(values[i]));
     stats.delta_zero_count += values[i] == 0;
   }
-  uint32_t bit_count = 1;
-  while (bit_count < 32 && (max_value >> bit_count) != 0)
-    ++bit_count;
+  const auto bit_count = bit_width(max_value);
   const uint64_t bytes_per_plane = (count + 7) / 8;
   EncodedBlock result{bit_count, count, {}};
   result.streams.reserve(bit_count);
@@ -317,20 +371,46 @@ EncodedBlock encode_bitplanes(const torch::Tensor &delta, int level,
 }
 
 torch::Tensor decode_bitplanes(ByteReader &reader, int64_t t, int64_t h,
-                               int64_t w) {
+                               int64_t w, uint32_t version,
+                               torch::Device device) {
   const uint32_t bits = reader.get<uint32_t>();
   const uint64_t count = reader.get<uint64_t>();
   require(bits >= 1 && bits <= 32, "invalid bit count in correction payload");
   require(count == static_cast<uint64_t>(t * h * w),
           "block value count does not match its dimensions");
-  std::vector<uint32_t> zigzag(count, 0);
   const size_t raw_size = static_cast<size_t>((count + 7) / 8);
+  std::vector<const uint8_t *> streams(bits);
+  std::vector<size_t> sizes(bits);
   for (uint32_t bit = 0; bit < bits; ++bit) {
     const uint64_t compressed_size = reader.get<uint64_t>();
-    require(compressed_size <= std::numeric_limits<size_t>::max(),
-            "compressed stream is too large");
-    const auto packed = zstd_decompress(
-        reader.get_bytes(static_cast<size_t>(compressed_size)), raw_size);
+    require(compressed_size > 0 &&
+                compressed_size <= std::numeric_limits<size_t>::max(),
+            "invalid compressed stream size");
+    sizes[bit] = static_cast<size_t>(compressed_size);
+    streams[bit] = reader.read(sizes[bit]);
+  }
+#if defined(USE_CUDA) && defined(ENABLE_NVCOMP)
+  if (version == kCudaNvcompVersion) {
+    c10::cuda::CUDAGuard guard(device);
+    auto packed = nvcomp_batch_decompress(streams, sizes,
+                                          std::vector<size_t>(bits, raw_size));
+    // The shared nvCOMP helper returns host buffers. Upload all packed
+    // planes for this block together, then unpack and predict on CUDA.
+    auto host = torch::empty(
+        {static_cast<int64_t>(bits), static_cast<int64_t>(raw_size)},
+        torch::kUInt8);
+    for (uint32_t bit = 0; bit < bits; ++bit) {
+      require(packed[bit].size() == raw_size, "invalid nvCOMP plane size");
+      std::memcpy(host.data_ptr<uint8_t>() + bit * raw_size, packed[bit].data(),
+                  raw_size);
+    }
+    return detail::unpack_planes(host.to(device), count).view({t, h, w});
+  }
+#endif
+  require(version == kZstdVersion, "CUDA correction requires nvCOMP");
+  std::vector<uint32_t> zigzag(count, 0);
+  for (uint32_t bit = 0; bit < bits; ++bit) {
+    const auto packed = zstd_decompress(streams[bit], sizes[bit], raw_size);
     // Decode into the same logical element order used by encode.  This is the
     // important bitplane fix: each decoded bit is ORed into zigzag[i], not a
     // discarded temporary tensor/view.
@@ -344,13 +424,14 @@ torch::Tensor decode_bitplanes(ByteReader &reader, int64_t t, int64_t h,
   for (uint64_t i = 0; i < count; ++i)
     decoded[i] =
         static_cast<int32_t>((zigzag[i] >> 1) ^ (0U - (zigzag[i] & 1U)));
-  return output;
+  return output.to(device);
 }
 
 void write_header(ByteWriter &writer, const torch::Tensor &x,
-                  const NGLRMeta &meta, uint64_t blocks, int zstd_level) {
+                  const NGLRMeta &meta, uint64_t blocks, int zstd_level,
+                  uint32_t version) {
   writer.put_bytes(kMagic.data(), kMagic.size());
-  writer.put(kFormatVersion);
+  writer.put(version);
   writer.put(meta.x_mean);
   writer.put(meta.scale);
   writer.put(meta.step);
@@ -367,11 +448,6 @@ void write_header(ByteWriter &writer, const torch::Tensor &x,
 
 void check_header(ByteReader &reader, const torch::Tensor &recons,
                   const NGLRMeta &meta) {
-  const auto magic = reader.get_bytes(kMagic.size());
-  require(std::equal(magic.begin(), magic.end(), kMagic.begin()),
-          "bad correction payload magic");
-  require(reader.get<uint32_t>() == kFormatVersion,
-          "unsupported correction payload version");
   const double x_mean = reader.get<double>(), scale = reader.get<double>(),
                step = reader.get<double>();
   const double q_context_scale = reader.get<double>(),
@@ -389,6 +465,20 @@ void check_header(ByteReader &reader, const torch::Tensor &recons,
 }
 
 } // namespace
+
+torch::Device detail::encoding_device(torch::Device model_device) {
+  return use_nvcomp(model_device) ? model_device : torch::Device(torch::kCPU);
+}
+
+torch::Device detail::decoding_device(torch::Device model_device,
+                                      const std::vector<uint8_t> &correction) {
+  ByteReader reader(correction);
+  if (correction.empty() || read_version(reader) == kZstdVersion)
+    return torch::Device(torch::kCPU);
+  require(use_nvcomp(model_device),
+          "CUDA correction requires a CUDA model and nvCOMP");
+  return model_device;
+}
 
 void validate_meta(const NGLRMeta &meta) {
   require(std::isfinite(meta.x_mean), "x_mean must be finite");
@@ -411,7 +501,8 @@ NGLREncodeStats encode_blocks(const torch::Tensor &shape_tensor,
                               int zstd_level, BlockSource block_source) {
   const auto slices = block_slices(shape_tensor, meta);
   ByteWriter writer;
-  write_header(writer, shape_tensor, meta, slices.size(), zstd_level);
+  write_header(writer, shape_tensor, meta, slices.size(), zstd_level,
+               use_nvcomp(model.device()) ? kCudaNvcompVersion : kZstdVersion);
   NGLREncodeStats stats;
   for (const auto &slice : slices) {
     auto [q, recons_norm] = block_source(slice);
@@ -451,11 +542,11 @@ NGLREncodeStats nglr_encode(const torch::Tensor &original,
       original, model, meta, correction_out, zstd_level,
       [&](const BlockSlice &slice) {
         const auto original_norm =
-            ((slice_block(original, slice).to(torch::kCPU, torch::kFloat32) -
+            ((slice_block(original, slice).to(model.device(), torch::kFloat32) -
               meta.x_mean) /
              meta.scale);
         const auto recons_norm =
-            ((slice_block(recons, slice).to(torch::kCPU, torch::kFloat32) -
+            ((slice_block(recons, slice).to(model.device(), torch::kFloat32) -
               meta.x_mean) /
              meta.scale);
         const auto rounded =
@@ -492,14 +583,18 @@ torch::Tensor nglr_decode(const torch::Tensor &recons, const NGLRModel &model,
   require(recons.defined() && recons.dim() == 5,
           "recons must be a defined 5-D [B,C,T,H,W] tensor");
   ByteReader reader(correction);
+  const auto version = read_version(reader);
+  const auto device = model.device();
+  require(version != kCudaNvcompVersion || use_nvcomp(device),
+          "CUDA correction requires a CUDA predictor and nvCOMP");
   check_header(reader, recons, meta);
   const uint64_t block_count = reader.get<uint64_t>();
   (void)reader.get<int32_t>(); // producer's zstd level is informational.
   const auto recons_norm =
-      ((recons.to(torch::kCPU, torch::kFloat32) - meta.x_mean) / meta.scale)
+      ((recons.to(device, torch::kFloat32) - meta.x_mean) / meta.scale)
           .contiguous();
   auto qhat =
-      torch::zeros(recons.sizes(), torch::TensorOptions().dtype(torch::kInt32));
+      torch::empty(recons.sizes(), recons_norm.options().dtype(torch::kInt32));
   const auto slices = block_slices(qhat, meta);
   require(block_count == slices.size(),
           "payload block count does not match tensor shape/metadata");
@@ -509,7 +604,8 @@ torch::Tensor nglr_decode(const torch::Tensor &recons, const NGLRModel &model,
     require(t == slice.t1 - slice.t0 && h == slice.h1 - slice.h0 &&
                 w == slice.w1 - slice.w0,
             "payload block dimensions do not match expected block layout");
-    const auto delta = decode_bitplanes(reader, t, h, w).unsqueeze(0);
+    const auto delta =
+        decode_bitplanes(reader, t, h, w, version, device).unsqueeze(0);
     put_block(
         qhat, slice,
         strict_delta_decode(model, delta, slice_block(recons_norm, slice), meta)
