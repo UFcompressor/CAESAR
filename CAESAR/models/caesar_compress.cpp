@@ -2,6 +2,7 @@
 
 #include <limits>
 
+#include "nglr_codec.h"
 #include "range_coder/rans_cuda.h"
 
 template <typename T>
@@ -604,7 +605,8 @@ CompressionResult Compressor::compress(const CompressionConfig &config,
     auto reconstruction = recons_data(
         recon_deblk, result.compressionMetaData.data_input_shape, pad_T);
     nglr::compress(original, reconstruction, rel_eb, result.nglrMetaData,
-                   result.nglr_comp_data, nglr_options, device_);
+                   result.nglr_comp_data, nglr_options, device_,
+                   nglr::detail::encoding_device(device_));
     return result;
   }
   // -------- LBRC path

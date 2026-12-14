@@ -97,6 +97,13 @@ NGLREncodeStats nglr_encode(const torch::Tensor &original,
                             std::vector<uint8_t> &correction_out,
                             int zstd_level = 3);
 
+// Compression's fast path reuses the quantized field and normalized
+// reconstruction already computed while selecting the correction step.
+NGLREncodeStats
+nglr_encode_quantized(const torch::Tensor &q, const torch::Tensor &recons_norm,
+                      const NGLRModel &model, const NGLRMeta &meta,
+                      std::vector<uint8_t> &correction_out, int zstd_level = 3);
+
 torch::Tensor nglr_decode(const torch::Tensor &recons, const NGLRModel &model,
                           const NGLRMeta &meta,
                           const std::vector<uint8_t> &correction);

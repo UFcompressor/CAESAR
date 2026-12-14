@@ -7,6 +7,7 @@
 #include <future>
 #include <limits>
 
+#include "nglr_codec.h"
 #include "range_coder/rans_cuda.h"
 
 namespace {
@@ -363,8 +364,10 @@ Decompressor::decompress_internal(const CompressionResult &comp_result) {
   if (comp_result.correction_method == caesar::CorrectionMethod::NGLR) {
     auto reconstruction =
         recons_data(recon_tensor_deblock, meta.data_input_shape, meta.pad_T);
+    const auto &correction = comp_result.nglr_comp_data;
     return nglr::decompress(reconstruction, comp_result.nglrMetaData,
-                            comp_result.nglr_comp_data);
+                            correction,
+                            nglr::detail::decoding_device(device_, correction));
   }
   // -------------  LBRC path --------------------------------
   if (comp_result.correction_method == caesar::CorrectionMethod::LBRC) {

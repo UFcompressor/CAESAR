@@ -5,10 +5,23 @@
 #include <cmath>
 #include <limits>
 #include <map>
+#include <memory>
 #include <numeric>
 #include <random>
 #include <set>
 #include <zstd.h>
+
+#ifdef __linux__
+// Resolve CPython's API from the host process when present. Weak references
+// keep native LibTorch applications independent of libpython.
+extern "C" {
+struct _ts; // CPython's opaque PyThreadState
+int Py_IsInitialized() __attribute__((weak));
+int PyGILState_Check() __attribute__((weak));
+_ts *PyEval_SaveThread() __attribute__((weak));
+void PyEval_RestoreThread(_ts *) __attribute__((weak));
+}
+#endif
 
 namespace nglr {
 namespace {
@@ -77,8 +90,10 @@ torch::Tensor context(const torch::Tensor &q) {
 
 torch::Tensor quantize(const torch::Tensor &residual, double step) {
   auto q = torch::round(residual / step);
+  // The next representable float32 value above INT32_MAX is 2^31. Checking
+  // that boundary avoids a full-field float64 conversion on the GPU.
   require(torch::isfinite(q).all().item<bool>() &&
-              q.to(torch::kFloat64).abs().max().item<double>() <= INT32_MAX,
+              q.abs().max().item<double>() < 2147483648.0,
           "quantized residual exceeds int32 range");
   return q.to(torch::kInt32);
 }
@@ -181,6 +196,18 @@ void compress(const torch::Tensor &original, const torch::Tensor &recons,
               double target, NGLRMetaData &metadata,
               std::vector<uint8_t> &correction, const NGLRTrainOptions &options,
               c10::Device training_device, c10::Device codec_device) {
+#ifdef __linux__
+  // ADIOS2 can enter with the GIL held. Release it once for the entire
+  // compression call so backward() can run, and restore it on every exit.
+  std::unique_ptr<_ts, decltype(&PyEval_RestoreThread)> saved_state(
+      nullptr, PyEval_RestoreThread);
+  if (Py_IsInitialized && Py_IsInitialized() && PyGILState_Check &&
+      PyGILState_Check()) {
+    TORCH_CHECK(PyEval_SaveThread && PyEval_RestoreThread,
+                "NGLR cannot release the GIL: missing CPython thread API");
+    saved_state.reset(PyEval_SaveThread());
+  }
+#endif
   validate_options(options);
   require(std::isfinite(target) && target > 0,
           "target NRMSE must be finite and positive");
@@ -188,12 +215,12 @@ void compress(const torch::Tensor &original, const torch::Tensor &recons,
   validate_input(recons);
   require(original.sizes() == recons.sizes(),
           "original/reconstruction shape mismatch");
-  // CAESAR calls correction under inference mode. Clone after disabling it so
-  // training never saves inference tensors for backward.
+  // CAESAR calls correction under inference mode. Arithmetic below creates
+  // normal tensors after disabling it, which training can save for backward.
   c10::InferenceMode inference(false);
   torch::AutoGradMode grad(true);
-  auto x = original.detach().to(torch::kCPU).clone();
-  auto r = recons.detach().to(torch::kCPU).clone();
+  auto x = original.detach().to(training_device);
+  auto r = recons.detach().to(training_device);
   NGLRMetaData m;
   m.shape = x.sizes().vec();
   m.hidden = options.hidden;
@@ -217,8 +244,8 @@ void compress(const torch::Tensor &original, const torch::Tensor &recons,
     correction.clear();
     return;
   }
-  const auto rn = ((r - qm.x_mean) / qm.scale).contiguous();
-  const auto residual = (((x - qm.x_mean) / qm.scale) - rn).contiguous();
+  auto rn = ((r - qm.x_mean) / qm.scale).contiguous();
+  auto residual = (((x - qm.x_mean) / qm.scale) - rn).contiguous();
   auto decoded_error = [&](double step) {
     auto q = quantize(residual, step);
     auto decoded = (rn + q.to(torch::kFloat32) * step) * qm.scale + qm.x_mean;
@@ -245,12 +272,18 @@ void compress(const torch::Tensor &original, const torch::Tensor &recons,
       high = mid;
   }
   qm.step = low;
-  auto q = quantize(residual, qm.step).to(torch::kInt64);
+  // Keep the full field in int32; widen only a block when forming Lorenzo
+  // contexts, whose intermediate sums can exceed the int32 range.
+  auto q = quantize(residual, qm.step);
+  // Training and encoding now use q and rn; release full-field working copies.
+  x = torch::Tensor();
+  r = torch::Tensor();
+  residual = torch::Tensor();
   const auto slices = blocks(q, qm);
   double delta_sum = 0;
   std::map<std::array<int64_t, 3>, std::vector<size_t>> groups;
   for (size_t i = 0; i < slices.size(); ++i) {
-    auto qb = block(q, slices[i]);
+    auto qb = block(q, slices[i]).to(torch::kInt64);
     delta_sum +=
         (qb - context(qb)[7]).to(torch::kFloat64).abs().sum().item<double>();
     groups[{slices[i].nt, slices[i].nh, slices[i].nw}].push_back(i);
@@ -281,7 +314,7 @@ void compress(const torch::Tensor &original, const torch::Tensor &recons,
         for (size_t j = first;
              j < std::min(order.size(), first + options.batch_size); ++j) {
           const auto &s = slices[order[j]];
-          auto qb = block(q, s);
+          auto qb = block(q, s).to(torch::kInt64);
           auto ctx = context(qb);
           rs.push_back(block(rn, s).unsqueeze(0));
           cs.push_back(ctx.to(torch::kFloat32) / qm.q_context_scale);
@@ -315,7 +348,10 @@ void compress(const torch::Tensor &original, const torch::Tensor &recons,
   // Decode must use a compatible predictor device with these exact weights.
   NGLRModel codec(m, codec_device);
   std::vector<uint8_t> encoded;
-  nglr_encode(x, r, codec, qm, encoded, options.zstd_level);
+  // With the same training and codec device these are no-ops.
+  q = q.to(codec_device);
+  rn = rn.to(codec_device);
+  nglr_encode_quantized(q, rn, codec, qm, encoded, options.zstd_level);
   metadata = std::move(m);
   correction = std::move(encoded);
 }

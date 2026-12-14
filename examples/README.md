@@ -34,6 +34,10 @@ multi-dataset training run.
 
 ### Distributed training
 
+For fine-tuning across multiple nodes, see the
+[Slurm walkthrough](../docs/distributed_finetuning.md) and
+[batch script](train_ft.slurm).
+
 Launch one `torchrun` worker per GPU. Supply a configuration file containing
 your datasets, then select its dataset names with `--train_set` and
 `--test_set`. For example, on a single node with two GPUs:
