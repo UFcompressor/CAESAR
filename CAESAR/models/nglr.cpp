@@ -404,35 +404,18 @@ void validate_meta(const NGLRMeta &meta) {
           "block dimensions must be positive");
 }
 
-NGLREncodeStats nglr_encode(const torch::Tensor &original,
-                            const torch::Tensor &recons, const NGLRModel &model,
-                            const NGLRMeta &meta,
-                            std::vector<uint8_t> &correction_out,
-                            int zstd_level) {
-  validate_meta(meta);
-  require(original.defined() && recons.defined() &&
-              original.sizes() == recons.sizes(),
-          "original and recons must be defined tensors with identical shape");
-  require(original.dim() == 5, "original and recons must be 5-D [B,C,T,H,W]");
-  const auto original_norm =
-      ((original.to(torch::kCPU, torch::kFloat32) - meta.x_mean) / meta.scale)
-          .contiguous();
-  const auto recons_norm =
-      ((recons.to(torch::kCPU, torch::kFloat32) - meta.x_mean) / meta.scale)
-          .contiguous();
-  const auto rounded = torch::round((original_norm - recons_norm) / meta.step);
-  require(torch::isfinite(rounded).all().item<bool>() &&
-              rounded.to(torch::kFloat64).abs().max().item<double>() <=
-                  INT32_MAX,
-          "quantized residual exceeds int32 range");
-  const auto q = rounded.to(torch::kInt32).contiguous();
-  const auto slices = block_slices(q, meta);
+template <typename BlockSource>
+NGLREncodeStats encode_blocks(const torch::Tensor &shape_tensor,
+                              const NGLRModel &model, const NGLRMeta &meta,
+                              std::vector<uint8_t> &correction_out,
+                              int zstd_level, BlockSource block_source) {
+  const auto slices = block_slices(shape_tensor, meta);
   ByteWriter writer;
-  write_header(writer, q, meta, slices.size(), zstd_level);
+  write_header(writer, shape_tensor, meta, slices.size(), zstd_level);
   NGLREncodeStats stats;
   for (const auto &slice : slices) {
-    const auto delta = strict_delta_encode(
-        model, slice_block(q, slice), slice_block(recons_norm, slice), meta);
+    auto [q, recons_norm] = block_source(slice);
+    const auto delta = strict_delta_encode(model, q, recons_norm, meta);
     const auto encoded = encode_bitplanes(delta, zstd_level, stats);
     writer.put(slice.t1 - slice.t0);
     writer.put(slice.h1 - slice.h0);
@@ -447,10 +430,59 @@ NGLREncodeStats nglr_encode(const torch::Tensor &original,
   }
   correction_out = writer.take();
   stats.correction_bytes = correction_out.size();
-  const uint64_t all_values = static_cast<uint64_t>(q.numel());
+  const uint64_t all_values = static_cast<uint64_t>(shape_tensor.numel());
   if (all_values != 0)
     stats.delta_abs_mean /= static_cast<double>(all_values);
   return stats;
+}
+
+NGLREncodeStats nglr_encode(const torch::Tensor &original,
+                            const torch::Tensor &recons, const NGLRModel &model,
+                            const NGLRMeta &meta,
+                            std::vector<uint8_t> &correction_out,
+                            int zstd_level) {
+  validate_meta(meta);
+  require(original.defined() && recons.defined() &&
+              original.sizes() == recons.sizes(),
+          "original and recons must be defined tensors with identical shape");
+  require(original.dim() == 5, "original and recons must be 5-D [B,C,T,H,W]");
+  // Normalize and quantize one block at a time for standalone callers.
+  return encode_blocks(
+      original, model, meta, correction_out, zstd_level,
+      [&](const BlockSlice &slice) {
+        const auto original_norm =
+            ((slice_block(original, slice).to(torch::kCPU, torch::kFloat32) -
+              meta.x_mean) /
+             meta.scale);
+        const auto recons_norm =
+            ((slice_block(recons, slice).to(torch::kCPU, torch::kFloat32) -
+              meta.x_mean) /
+             meta.scale);
+        const auto rounded =
+            torch::round((original_norm - recons_norm) / meta.step);
+        require(torch::isfinite(rounded).all().item<bool>() &&
+                    rounded.to(torch::kFloat64).abs().max().item<double>() <=
+                        INT32_MAX,
+                "quantized residual exceeds int32 range");
+        return std::make_pair(rounded.to(torch::kInt32), recons_norm);
+      });
+}
+
+NGLREncodeStats
+nglr_encode_quantized(const torch::Tensor &q, const torch::Tensor &recons_norm,
+                      const NGLRModel &model, const NGLRMeta &meta,
+                      std::vector<uint8_t> &correction_out, int zstd_level) {
+  validate_meta(meta);
+  require(q.defined() && recons_norm.defined() &&
+              q.sizes() == recons_norm.sizes() && q.dim() == 5 &&
+              q.scalar_type() == torch::kInt32 &&
+              recons_norm.scalar_type() == torch::kFloat32,
+          "invalid prequantized correction fields");
+  return encode_blocks(q, model, meta, correction_out, zstd_level,
+                       [&](const BlockSlice &slice) {
+                         return std::make_pair(slice_block(q, slice),
+                                               slice_block(recons_norm, slice));
+                       });
 }
 
 torch::Tensor nglr_decode(const torch::Tensor &recons, const NGLRModel &model,

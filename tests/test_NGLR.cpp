@@ -58,7 +58,10 @@ int main(int argc, char **argv) {
     // re-enable autograd and own normal tensors without changing caller mode.
     {
       c10::InferenceMode inference;
-      nglr::compress(x, r, 0.01, meta, bytes, options, device, device);
+      auto inference_x = x.clone();
+      auto inference_r = r.clone();
+      nglr::compress(inference_x, inference_r, 0.01, meta, bytes, options,
+                     device, device);
       check(c10::InferenceMode::is_enabled(),
             "training changed caller inference mode");
     }
@@ -79,6 +82,10 @@ int main(int argc, char **argv) {
     check(torch::equal(decoded, expected),
           "strict codec did not recover the quantized residual");
     auto trained = nglr::NGLRModel(meta, device);
+    std::vector<uint8_t> standalone_bytes;
+    nglr::nglr_encode(x, r, trained, m, standalone_bytes);
+    check(standalone_bytes == bytes,
+          "prequantized and standalone correction encoders differ");
     auto features = trained.encode_recons(r.slice(1, 0, 1).to(device));
     auto weights = meta.weights;
     weights[0].name = "missing";

@@ -43,16 +43,36 @@ epoch limit; a nonzero epoch resets the counter. The best epoch's weights are
 retained. Zero neural loss concerns prediction of quantized residuals; it does
 not replace the separate reconstructed-NRMSE check.
 
-Training uses the compressor's device. Strict diagonal correction encoding and
+Normalization, the quantization-step search, and training use the compressor's
+device. CUDA model builds keep repeated quantization checks on the GPU.
+Strict diagonal correction encoding and
 decoding default to CPU float32 network inference. This makes the NGLR
 predictor execution path consistent; it does not resolve the foundation model's
 existing GPU-to-CPU latent-index portability issue. Training precomputes block
 layout and scale estimates, and builds contexts per minibatch to limit retained
 context memory. Large block/batch configurations still require substantial memory.
+Correction encoding reuses the quantized field and normalized reconstruction
+from training; the standalone encoder processes one block at a time.
 
 The direct NGLR API accepts an optional `codec_device` for compression and
-decompression. Use the same device for both predictor paths. Normalization,
-quantization, and bitplane/Zstd processing use CPU tensors.
+decompression. Use the same device for both predictor paths. Final quantized
+data and normalized reconstruction are moved to the codec device after
+training. Bitplane/Zstd processing uses CPU data.
+
+## Python callers and platform support
+
+Only automatic release of Python's global interpreter lock (GIL) is specific
+to Linux. Native C++ callers can use NGLR on other supported platforms
+without a Python dependency.
+
+When a Python binding such as ADIOS2 calls `nglr::compress()` with the GIL
+held, PyTorch can reject `loss.backward()` during training. On Linux, if the
+host process exposes the CPython thread API, NGLR releases the GIL for
+compression and restores it on return or exception.
+
+On other platforms, or when the host hides those symbols, the Python binding
+must release the GIL around the native compression call. This applies to both
+CPU and CUDA training. Decompression does not run `backward()`.
 
 ## Saved metadata
 
